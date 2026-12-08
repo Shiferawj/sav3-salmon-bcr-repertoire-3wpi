@@ -58,6 +58,20 @@ Additional R packages required for specific analyses are listed in the analysis 
 
 ## Running the analysis
 
+The repository contains two R analysis scripts:
+
+- `BCR_repertoire_analysis.R`: Clonotype abundance, richness, diversity, CDR3 length and motif composition, public clonotypes, germline-family usage and pairing, and CDR3 similarity-based networks and lineages.
+- `BCR_mutation_analysis.R`: V-region mutation burden and frequency, nucleotide-substitution spectra, replacement-to-silent mutation patterns, and associated statistical analyses.
+
+To run the analyses:
+
+1. Download or clone this repository.
+2. Install the required R packages.
+3. Prepare the required MiXCR-exported clonotype and mutation tables.
+4. Open the relevant analysis script in R or RStudio.
+5. Modify the input and output file paths to match your local computing environment.
+6. Run the relevant sections of each script in order.
+
 The main analysis script is `BCR_repertoire_analysis.R`.
 
 1. Download or clone this repository.
