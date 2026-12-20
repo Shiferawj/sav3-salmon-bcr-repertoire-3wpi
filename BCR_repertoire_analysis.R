@@ -1955,6 +1955,172 @@ ggplot(
     y = "Number of CDR3 clonotypes"
   )
 
+####New
+############################################################
+## 11. Public CDR3 clonotypes by condition and tissue
+## Inputs: public_by_group and all_clones_clean
+############################################################
+
+# public_by_group should contain CDR3s detected in at least
+# two biological samples within each tissue-condition group.
+public_keys <- public_by_group %>%
+  filter(
+    Group %in% c("HKC", "HKI", "SpC", "SpI"),
+    !is.na(CDR3.aa),
+    nzchar(CDR3.aa)
+  ) %>%
+  distinct(Group, CDR3.aa)
+
+# Use all eligible repertoire observations to assess absence
+# from the opposite condition, including single detections.
+detected_by_condition <- all_clones_clean %>%
+  filter(
+    Condition %in% c("Control", "Infected"),
+    !is.na(CDR3.aa),
+    nzchar(CDR3.aa)
+  ) %>%
+  group_by(CDR3.aa) %>%
+  summarise(
+    detected_control = any(Condition == "Control"),
+    detected_infected = any(Condition == "Infected"),
+    .groups = "drop"
+  )
+
+category_levels <- c(
+  "Infection-specific public",
+  "Public in infected groups only;\nalso detected in controls",
+  "Control-specific public",
+  "Public in control groups only;\nalso detected in infected fish",
+  "Shared-public within tissue",
+  "Public in both conditions\nacross tissues only"
+)
+
+tissue_levels <- c("Head kidney only", "Spleen only", "Both tissues")
+
+public_classified <- public_keys %>%
+  group_by(CDR3.aa) %>%
+  summarise(
+    public_HKC = any(Group == "HKC"),
+    public_HKI = any(Group == "HKI"),
+    public_SpC = any(Group == "SpC"),
+    public_SpI = any(Group == "SpI"),
+    .groups = "drop"
+  ) %>%
+  left_join(detected_by_condition, by = "CDR3.aa") %>%
+  mutate(
+    public_control = public_HKC | public_SpC,
+    public_infected = public_HKI | public_SpI,
+    public_HK = public_HKC | public_HKI,
+    public_spleen = public_SpC | public_SpI,
+    shared_within_tissue =
+      (public_HKC & public_HKI) | (public_SpC & public_SpI),
+    
+    Category = case_when(
+      shared_within_tissue ~ category_levels[5],
+      public_control & public_infected ~ category_levels[6],
+      public_infected & !detected_control ~ category_levels[1],
+      public_infected & detected_control ~ category_levels[2],
+      public_control & !detected_infected ~ category_levels[3],
+      public_control & detected_infected ~ category_levels[4]
+    ),
+    
+    Tissue_share = case_when(
+      public_HK & public_spleen ~ tissue_levels[3],
+      public_HK ~ tissue_levels[1],
+      public_spleen ~ tissue_levels[2]
+    )
+  )
+
+# Each unique CDR3 contributes to exactly one segment.
+# Missing assignments indicate inconsistent upstream tables.
+stopifnot(
+  !anyNA(public_classified$Category),
+  !anyNA(public_classified$Tissue_share),
+  !anyDuplicated(public_classified$CDR3.aa)
+)
+
+public_category_summary <- public_classified %>%
+  count(Category, Tissue_share, name = "N_CDR3") %>%
+  complete(
+    Category = category_levels,
+    Tissue_share = tissue_levels,
+    fill = list(N_CDR3 = 0L)
+  ) %>%
+  group_by(Category) %>%
+  mutate(
+    Total_CDR3 = sum(N_CDR3),
+    Within_category_pct = if_else(
+      Total_CDR3 > 0,
+      100 * N_CDR3 / Total_CDR3,
+      NA_real_
+    )
+  ) %>%
+  ungroup() %>%
+  mutate(
+    Category = factor(Category, levels = rev(category_levels)),
+    Tissue_share = factor(Tissue_share, levels = tissue_levels)
+  )
+
+category_totals <- public_category_summary %>%
+  distinct(Category, Total_CDR3)
+
+stopifnot(sum(category_totals$Total_CDR3) == nrow(public_classified))
+
+print(public_category_summary, n = Inf)
+
+public_category_plot <- ggplot(
+  public_category_summary,
+  aes(x = N_CDR3, y = Category, fill = Tissue_share)
+) +
+  geom_col(width = 0.70, position = position_stack(reverse = TRUE)) +
+  geom_text(
+    data = category_totals,
+    aes(x = Total_CDR3, y = Category, label = Total_CDR3),
+    inherit.aes = FALSE,
+    hjust = -0.25,
+    size = 3.5
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Head kidney only" = "#0072B2",
+      "Spleen only" = "#E69F00",
+      "Both tissues" = "#009E73"
+    ),
+    drop = FALSE
+  ) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.15))) +
+  theme_classic(base_size = 11) +
+  theme(
+    legend.position = "bottom",
+    axis.title.y = element_blank()
+  ) +
+  labs(
+    #title = "Distribution of public CDR3 clonotypes by infection status and tissue",
+    title = "A",
+    x = "Number of distinct CDR3 clonotypes",
+    fill = "Tissue with public status"
+  )
+
+print(public_category_plot)
+
+write.csv(
+  public_category_summary,
+  "Public_CDR3_by_condition_and_tissue.csv",
+  row.names = FALSE
+)
+
+ggsave(
+  "Public_CDR3_by_condition_and_tissue.tiff",
+  plot = public_category_plot,
+  width = 8.5,
+  height = 4.6,
+  units = "in",
+  dpi = 600,
+  compression = "lzw",
+  bg = "white"
+)
+
+
 ############################################################
 ## 12. Private and shared clonotypes
 ############################################################
@@ -2102,11 +2268,203 @@ ggplot(
     panel.grid.minor.x = element_blank()
   ) +
   labs(
-    title = "Public, shared, and private CDR3 clonotypes per sample",
+    #title = "Public, shared, and private CDR3 clonotypes per sample",
+    title = "B",
     x = "Sample",
     y = "Percentage of CDR3 clonotypes",
     fill = "Clonotype category"
   )
+
+####
+############################################################
+## 13. Clonotype category percentages by tissue???condition group
+## Run after Section 12
+############################################################
+group_levels <- c("HKC", "HKI", "SpC", "SpI")
+
+category_levels <- c(
+  "Public within group",
+  "Shared across samples; not public within group",
+  "Private to one sample"
+)
+
+sample_cdr3 <- sample_clone_status %>%
+  ungroup() %>%
+  select(Group, Sample_clean, CDR3.aa, Clone_type) %>%
+  filter(
+    Group %in% group_levels,
+    !is.na(Sample_clean), nzchar(Sample_clean),
+    !is.na(CDR3.aa), nzchar(CDR3.aa)
+  ) %>%
+  distinct()
+
+# 1. Count distinct CDR3s per sample, then average percentages
+#    across biological replicates within each group.
+sample_category_pct <- sample_cdr3 %>%
+  count(Group, Sample_clean, Clone_type, name = "n_CDR3") %>%
+  complete(
+    nesting(Group, Sample_clean),
+    Clone_type = category_levels,
+    fill = list(n_CDR3 = 0L)
+  ) %>%
+  group_by(Group, Sample_clean) %>%
+  mutate(
+    sample_total_CDR3 = sum(n_CDR3),
+    sample_pct = 100 * n_CDR3 / sample_total_CDR3
+  ) %>%
+  ungroup()
+
+group_sample_summary <- sample_category_pct %>%
+  group_by(Group, Clone_type) %>%
+  summarise(
+    n_samples = n(),
+    mean_sample_pct = mean(sample_pct),
+    sd_sample_pct = sd(sample_pct),
+    .groups = "drop"
+  )
+
+# 2. Pool the samples within each group and count each CDR3 once.
+group_pooled_summary <- sample_cdr3 %>%
+  distinct(Group, CDR3.aa, Clone_type) %>%
+  count(Group, Clone_type, name = "pooled_n_CDR3") %>%
+  complete(
+    Group,
+    Clone_type = category_levels,
+    fill = list(pooled_n_CDR3 = 0L)
+  ) %>%
+  group_by(Group) %>%
+  mutate(
+    pooled_total_CDR3 = sum(pooled_n_CDR3),
+    pooled_pct = 100 * pooled_n_CDR3 / pooled_total_CDR3
+  ) %>%
+  ungroup()
+
+# 3. Combine the two summaries in one table.
+group_category_summary <- group_sample_summary %>%
+  left_join(group_pooled_summary, by = c("Group", "Clone_type")) %>%
+  mutate(
+    Group = factor(Group, levels = group_levels),
+    Clone_type = factor(Clone_type, levels = category_levels)
+  ) %>%
+  arrange(Group, Clone_type)
+
+print(group_category_summary, n = Inf)
+
+write.csv(
+  group_category_summary,
+  "CDR3_category_percentages_by_group.csv",
+  row.names = FALSE
+)
+
+# 4. Plot the mean per-sample percentages.
+group_category_plot <- ggplot(
+  group_category_summary,
+  aes(x = Group, y = mean_sample_pct, fill = Clone_type)
+) +
+  geom_col(width = 0.7, position = position_stack(reverse = TRUE)) +
+  scale_y_continuous(
+    breaks = seq(0, 100, by = 20),
+    labels = function(x) paste0(x, "%"),
+    expand = expansion(mult = c(0, 0.02))
+  ) +
+  scale_fill_discrete(
+    labels = c(
+      "Public within group",
+      "Shared across samples, below group-public threshold",
+      "Private to one sample"
+    ),
+    drop = FALSE
+  ) +
+  guides(fill = guide_legend(nrow = 2, byrow = TRUE)) +
+  theme_classic(base_size = 11) +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "CDR3 clonotype composition by tissue and infection status",
+    x = "Tissue???condition group",
+    y = "Mean percentage of distinct CDR3 clonotypes per sample",
+    fill = NULL
+  )
+
+print(group_category_plot)
+
+ggsave(
+  "CDR3_category_percentages_by_group.tiff",
+  plot = group_category_plot,
+  width = 7.2,
+  height = 4.6,
+  units = "in",
+  dpi = 600,
+  compression = "lzw",
+  bg = "white"
+)
+
+###########save the table
+percentage_table <- group_category_summary %>%
+  transmute(
+    Group,
+    n_samples,
+    Category = recode(
+      as.character(Clone_type),
+      "Public within group" = "Public_pct",
+      "Shared across samples; not public within group" = "Shared_pct",
+      "Private to one sample" = "Private_pct"
+    ),
+    Percentage = round(mean_sample_pct, 2)
+  ) %>%
+  pivot_wider(
+    names_from = Category,
+    values_from = Percentage
+  ) %>%
+  select(Group, n_samples, Public_pct, Shared_pct, Private_pct) %>%
+  arrange(Group)
+
+write.csv(
+  percentage_table,
+  file = "CDR3_mean_percentages_by_group.csv",
+  row.names = FALSE
+)
+
+print(percentage_table)
+
+################New
+sample_percentage_table <- sample_clone_status %>%
+  ungroup() %>%
+  filter(!is.na(CDR3.aa), nzchar(CDR3.aa)) %>%
+  distinct(Group, Sample_clean, CDR3.aa, Clone_type) %>%
+  mutate(
+    Category = recode(
+      as.character(Clone_type),
+      "Public within group" = "Public_pct",
+      "Shared across samples; not public within group" = "Shared_pct",
+      "Private to one sample" = "Private_pct"
+    )
+  ) %>%
+  count(Group, Sample_clean, Category, name = "n_CDR3") %>%
+  complete(
+    nesting(Group, Sample_clean),
+    Category = c("Public_pct", "Shared_pct", "Private_pct"),
+    fill = list(n_CDR3 = 0L)
+  ) %>%
+  group_by(Group, Sample_clean) %>%
+  mutate(
+    Total_CDR3 = sum(n_CDR3),
+    Percentage = round(100 * n_CDR3 / Total_CDR3, 2)
+  ) %>%
+  ungroup() %>%
+  select(Group, Sample_clean, Total_CDR3, Category, Percentage) %>%
+  pivot_wider(names_from = Category, values_from = Percentage) %>%
+  select(Group, Sample_clean, Total_CDR3, Public_pct, Shared_pct, Private_pct) %>%
+  arrange(match(Group, c("HKC", "HKI", "SpC", "SpI")), Sample_clean)
+
+print(sample_percentage_table, n = Inf)
+
+write.csv(
+  sample_percentage_table,
+  "CDR3_category_percentages_per_sample.csv",
+  row.names = FALSE
+)
+
+
 
 
 ############################################################
